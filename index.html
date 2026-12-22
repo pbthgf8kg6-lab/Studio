@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Studio">
+<title>Studio</title>
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--tx:#1d2723;--mut:#65716b;--ac:#1f6652;--line:#dde2dc;--hi:#ffe58a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#121715;--card:#1d2421;--tx:#e8edea;--mut:#9aa8a1;--ac:#74c7ab;--line:#323c37;--hi:#6b5a16}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.5 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+#app{max-width:720px;margin:auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 100px)}
+h1{font-size:28px;margin:4px 0 14px}h2{font-size:20px;margin:22px 0 6px}
+input,select,textarea,button{font:inherit;color:inherit}
+input:not([type=checkbox]),select,textarea{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-height:46px}
+textarea{min-height:45vh;line-height:1.55}
+label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+label.ck{display:flex;gap:10px;align-items:center;font-size:16px;color:var(--tx)}
+.ck input{width:22px;height:22px}
+button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 14px;min-height:44px}
+button.p{background:var(--ac);color:var(--bg);border-color:var(--ac);font-weight:600}
+button.d{color:#cf4436}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.row>.g{flex:1;min-width:130px}
+.card{display:block;width:100%;text-align:left;margin:10px 0;padding:13px 15px;border-radius:12px}
+.card b{display:block}.mut{color:var(--mut);font-size:14px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0}
+.chips button{white-space:nowrap;border-radius:22px;font-size:15px}
+.on{background:var(--ac)!important;color:var(--bg)!important}
+a{color:var(--ac);overflow-wrap:anywhere}mark{background:var(--hi);color:inherit}
+.body{overflow-wrap:anywhere}.body p{margin:0;min-height:1.5em}.body .li{padding-left:18px;text-indent:-14px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px 12px calc(env(safe-area-inset-bottom) + 8px);background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;border:0;padding:8px 4px}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:0 13px}
+summary{padding:12px 0;font-weight:600}
+.warn{background:var(--hi);padding:11px 14px;border-radius:10px;margin:10px 0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<nav>
+<button data-a="tab" data-v="list">Note</button>
+<button data-a="new" class="p">+ Nuova</button>
+<button data-a="tab" data-v="index">Indice</button>
+<button data-a="tab" data-v="set">Altro</button>
+</nav>
+<script>
+'use strict';
+/* ---------- Dati ---------- */
+const KEY='studio-v1';
+const TYPES=['Adunanza infrasettimanale','Adunanza del fine settimana','Assemblea di circoscrizione','Congresso di zona','Commemorazione','Altra riunione','Studio personale','Adorazione in famiglia','Ricerca'];
+const TPL={
+'Adunanza infrasettimanale':'# Tesori della Parola di Dio\n\n# Efficaci nel ministero\n\n# Vita cristiana\n',
+'Adunanza del fine settimana':'# Discorso pubblico\n\n# Studio Torre di Guardia\n',
+'Ricerca':'# Domanda\n\n# Cosa ho trovato\n\n# Conclusione\n'};
+let db={notes:[],types:TYPES.slice(),web:false,last:0,lastType:TYPES[0]};
+let broken=false;
+try{const raw=localStorage.getItem(KEY);if(raw)db=Object.assign(db,JSON.parse(raw))}catch(e){broken=true}
+function save(){
+  if(broken)return false;
+  try{localStorage.setItem(KEY,JSON.stringify(db));return true}
+  catch(e){alert('Salvataggio non riuscito: memoria piena o non disponibile. Fai subito un backup.');return false}
+}
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fold=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const fdate=s=>/^\d{4}-\d\d-\d\d$/.test(s)?new Date(s+'T12:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):'Senza data';
+const tags=n=>[...new Set(n.tags.split(',').map(t=>t.trim().replace(/^#/,'')).filter(Boolean))];
+
+/* ---------- Riconoscimento scritture ---------- */
+const BOOKS='Genesi|Gen|Gn;Esodo|Eso|Esod;Levitico|Lev|Lv;Numeri|Num|Nm;Deuteronomio|Deut|Deu|Dt;Giosuè|Giosue|Gios|Gsè;Giudici|Giud|Gdc;Rut|Ru;1 Samuele|1 Sam|1 Sa;2 Samuele|2 Sam|2 Sa;1 Re;2 Re;1 Cronache|1 Cron|1 Cr;2 Cronache|2 Cron|2 Cr;Esdra|Esd;Neemia|Nee|Ne;Ester|Est;Giobbe|Giob|Gb;Salmi|Salmo|Sal|Sl;Proverbi|Prov|Pr;Ecclesiaste|Eccl|Ec;Cantico dei Cantici|Cantico|Cant|Ct;Isaia|Isa|Is;Geremia|Ger;Lamentazioni|Lam;Ezechiele|Ezec|Ez;Daniele|Dan|Dn;Osea|Os;Gioele|Gioe|Gle;Amos|Am;Abdia|Abd;Giona|Gion;Michea|Mic;Naum|Na;Abacuc|Abac|Aba;Sofonia|Sof;Aggeo|Agg;Zaccaria|Zacc|Zac;Malachia|Mal;Matteo|Matt|Mat|Mt;Marco|Mar|Mc;Luca|Lu|Lc;Giovanni|Giov|Gio|Gv;Atti|At;Romani|Rom|Rm;1 Corinti|1 Cor|1 Co;2 Corinti|2 Cor|2 Co;Galati|Gal;Efesini|Efes|Ef;Filippesi|Filip|Fil;Colossesi|Col;1 Tessalonicesi|1 Tess|1 Te;2 Tessalonicesi|2 Tess|2 Te;1 Timoteo|1 Tim|1 Ti;2 Timoteo|2 Tim|2 Ti;Tito|Tit;Filemone|Filem;Ebrei|Ebr|Eb;Giacomo|Giac|Gc;1 Pietro|1 Piet|1 Pie|1 Pt;2 Pietro|2 Piet|2 Pie|2 Pt;1 Giovanni|1 Giov|1 Gio|1 Gv;2 Giovanni|2 Giov|2 Gio|2 Gv;3 Giovanni|3 Giov|3 Gio|3 Gv;Giuda;Rivelazione|Riv|Apocalisse|Ap'.split(';').map(x=>x.split('|'));
+const CH=[50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22];
+const nk=s=>s.toLowerCase().replace(/\s+/g,'');
+const BMAP={};BOOKS.forEach((a,i)=>a.forEach(x=>BMAP[nk(x)]=i));
+const ALI=BOOKS.flat().sort((a,b)=>b.length-a.length).map(x=>x.replace(/ /g,'\\s*')).join('|');
+const V1='\\d{1,3}(?!\\d)(?:\\s*[-–]\\s*\\d{1,3}(?!\\d)(?::\\d{1,3})?)?';
+const NOB='(?!\\s*[1-3]\\s*(?:sam|re\\b|cron|cor|tess|tim|piet|giov))';
+const VL=V1+'(?:\\s*,'+NOB+'\\s*\\d{1,3}(?![\\d:])(?:\\s*[-–]\\s*\\d{1,3}(?![\\d:]))?)*';
+const RB=new RegExp('(^|[^\\p{L}\\d])('+ALI+')(\\.?\\s*)(\\d{1,3}(?!\\d)(?::'+VL+'(?:\\s*[;,]\\s*\\d{1,3}:'+VL+')*)?)','giu');
+const RP=/(^|[^\p{L}\d])((?:wp|ws|w|g|km|mwb)\d{2}(?:\.\d{1,2}|\s+n\.\s*\d|\s+\d{1,2}\/\d{1,2})?(?:,?\s+pp?\.?\s*\d+(?:[-–]\d+)?)?(?:,?\s+parr?\.?\s*\d+(?:[-–]\d+)?)?|(?:it-[12]|lff|lvs|lv|lmd|jy|rr|bt|cf|ia|bh|od|lr|cl|jr|sjj|th|be)(?:,?\s+(?:pp?|capp?|parr?|lezione|lez|studio|cantico)\.?\s*\d+(?:[-–]\d+)?)+)/gu;
+
+const finder=q=>(db.web?'https://www.jw.org/finder?':'jwlibrary:///finder?')+q;
+const wol=q=>'https://wol.jw.org/it/wol/l/r6/lp-i?q='+encodeURIComponent(q);
+function jwUrl(s){
+  try{
+    const u=new URL(s);
+    if(/(^|\.)jw\.org$/.test(u.hostname)){
+      if(/\/finder\/?$/.test(u.pathname)&&u.search)return finder(u.search.slice(1));
+      const m=u.pathname.match(/\/wol\/d\/.*\/(\d+)$/);
+      if(m)return finder('wtlocale=I&docid='+m[1]);
+    }
+  }catch(e){}
+  return s;
+}
+function bible(m){
+  const b=BMAP[nk(m[2])],rest=m[4],head=m[2]+m[3];
+  if(!rest.includes(':')&&!/^[\d\s]*\p{Lu}/u.test(m[2]))return [m[0]];
+  const p=n=>String(n).padStart(3,'0'),out=[m[1]];
+  const r=/(\d{1,3}):(\d{1,3})(?:\s*[-–]\s*(?:(\d{1,3}):)?(\d{1,3}))?|(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?/g;
+  let c=0,at=0,x;
+  while((x=r.exec(rest))){
+    let v,c2,v2;
+    if(x[1]){c=+x[1];v=+x[2];c2=x[3]?+x[3]:c;v2=x[4]?+x[4]:v}
+    else if(!c){if(CH[b]===1){c=1;v=+x[5]}else{c=+x[5];v=0}c2=c;v2=v}
+    else{v=+x[5];c2=c;v2=x[6]?+x[6]:v}
+    const txt=(at===0?head:rest.slice(at,x.index))+(at===0?x[0]:'');
+    const bad=c<1||c>CH[b]||c2>CH[b]||v>176||v2>176||(x[1]&&v<1);
+    if(bad)return [m[0]];
+    if(c2*1000+v2<c*1000+v){c2=c;v2=v}
+    if(at!==0)out.push(txt);
+    const code=n=>(b+1)+n,s=code(p(c)+p(v||1)),e=code(p(c2)+p(v2||1));
+    const lab=BOOKS[b][0]+' '+c+(v?':'+v+(c2!==c?'-'+c2+':'+v2:v2!==v?'-'+v2:''):'');
+    out.push({k:'b',t:at===0?txt:x[0],u:finder('wtlocale=I&bible='+s+(e!==s?'-'+e:'')),b,s:c*1000+v,e:v?c2*1000+v2:c*1000+999,lab});
+    at=x.index+x[0].length;
+    if(c2!==c)c=c2;
+  }
+  out.push(rest.slice(at));
+  return out;
+}
+function step(parts,re,fn){
+  const out=[];
+  for(const p of parts){
+    if(typeof p!=='string'){out.push(p);continue}
+    let i=0;
+    for(const m of p.matchAll(re)){out.push(p.slice(i,m.index),...fn(m));i=m.index+m[0].length}
+    out.push(p.slice(i));
+  }
+  return out.filter(x=>x!=='');
+}
+function tok(text){
+  let p=[text];
+  p=step(p,/\[([^\]\n]+)\]\(((?:https?:\/\/|jwlibrary:)[^\s)]+)\)/g,m=>[{k:'p',t:m[1],lab:m[1],u:jwUrl(m[2])}]);
+  p=step(p,/https?:\/\/[^\s<>"]*[^\s<>".,;:!?)]/g,m=>{const u=jwUrl(m[0]);return [{k:'p',t:u!==m[0]?'Apri riferimento JW':m[0],lab:m[0],u}]});
+  p=step(p,/\[\[([^\]\n]+)\]\]/g,m=>[{k:'p',t:m[1],lab:m[1],u:wol(m[1])}]);
+  p=step(p,RB,bible);
+  return step(p,RP,m=>[m[1],{k:'p',t:m[2],lab:m[2],u:wol(m[2])}]);
+}
+const link=x=>'<a href="'+esc(x.u)+'"'+(x.u.startsWith('http')?' target="_blank" rel="noopener"':'')+'>'+esc(x.t)+'</a>';
+function html(text){
+  const L=[];
+  const s=tok(text.replace(/[\uE000\uE001]/g,'')).map(x=>typeof x==='string'?x:'\uE000'+(L.push(link(x))-1)+'\uE001').join('');
+  return esc(s).split('\n').map(l=>{
+    l=l.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/==(.+?)==/g,'<mark>$1</mark>');
+    if(/^#+ /.test(l))return '<h2>'+l.replace(/^#+ /,'')+'</h2>';
+    if(/^- /.test(l))return '<p class="li">• '+l.slice(2)+'</p>';
+    return '<p>'+l+'</p>';
+  }).join('').replace(/\uE000(\d+)\uE001/g,(_,i)=>L[i]);
+}
+const refs=n=>tok(n.title+'\n'+n.body).filter(x=>typeof x!=='string');
+
+/* ---------- Schermate ---------- */
+let view='list',cur=null,q='',ft='',ff='',ix='b',timer;
+const get=id=>db.notes.find(n=>n.id===id);
+const sorted=a=>a.slice().sort((x,y)=>(y.date||'').localeCompare(x.date||'')||y.mod-x.mod);
+function row(n){
+  const s=n.body.replace(/^#+ .*$/gm,'').replace(/\]\([^)]*\)/g,'').replace(/[*=[\]]/g,'').replace(/\s+/g,' ').trim().slice(0,110);
+  return '<button class="card" data-a="open" data-id="'+n.id+'"><b>'+(n.star?'★ ':'')+esc(n.title||'Senza titolo')+'</b><span class="mut">'+esc(n.type)+' · '+fdate(n.date)+(n.speaker?' · '+esc(n.speaker):'')+(n.todo?' · da approfondire':'')+'</span>'+(s?'<div class="mut">'+esc(s)+'</div>':'')+'</button>';
+}
+function results(){
+  const words=fold(q).split(/\s+/).filter(Boolean),qr=tok(q).filter(x=>x.k==='b');
+  return sorted(db.notes.filter(n=>{
+    if(ft&&n.type!==ft)return false;
+    if(ff==='star'&&!n.star||ff==='todo'&&!n.todo)return false;
+    if(!words.length)return true;
+    const h=fold([n.title,n.body,n.tags,n.speaker,n.type,n.date,fdate(n.date)].join(' '));
+    if(words.every(w=>h.includes(w)))return true;
+    return qr.length>0&&qr.every(r=>refs(n).some(x=>x.k==='b'&&x.b===r.b&&x.s<=r.e&&x.e>=r.s));
+  }));
+}
+function showResults(){
+  const r=results();
+  $('#res').innerHTML=r.length?'<p class="mut">'+r.length+(r.length===1?' nota':' note')+'</p>'+r.map(row).join(''):'<p class="mut">'+(db.notes.length?'Nessuna nota trovata. Prova con meno parole o togli i filtri.':'Non ci sono ancora note. Tocca “+ Nuova” per scrivere la prima.')+'</p>';
+}
+const S={
+list(){
+  const old=db.notes.length&&Date.now()-db.last>14*864e5;
+  const chip=(a,v,t,on)=>'<button data-a="'+a+'" data-v="'+esc(v)+'" class="'+(on?'on':'')+'">'+esc(t)+'</button>';
+  $('#app').innerHTML='<h1>Studio</h1>'+(broken?'<div class="warn">I dati salvati non sono leggibili. Il salvataggio è bloccato per non sovrascriverli.</div>':'')+
+  (old?'<div class="warn">Non hai un backup recente. Puoi farlo da “Altro”.</div>':'')+
+  '<input id="q" type="search" placeholder="Cerca parole, tag o Giov 3:16" value="'+esc(q)+'">'+
+  '<div class="chips">'+chip('ff','star','★ Preferite',ff==='star')+chip('ff','todo','Da approfondire',ff==='todo')+
+  [...new Set([...db.types,...db.notes.map(n=>n.type)])].map(t=>chip('ft',t,t,ft===t)).join('')+'</div><div id="res"></div>';
+  showResults();
+},
+read(){
+  const n=get(cur);if(!n){view='list';return S.list()}
+  const mine=refs(n).filter(x=>x.k==='b'),tg=tags(n).map(fold);
+  const rel=sorted(db.notes.filter(o=>o!==n&&(tags(o).some(t=>tg.includes(fold(t)))||refs(o).some(x=>x.k==='b'&&mine.some(r=>r.b===x.b&&x.s<=r.e&&x.e>=r.s))))).slice(0,8);
+  $('#app').innerHTML='<div class="row"><button data-a="tab" data-v="list">‹ Note</button><button data-a="edit" class="p">Modifica</button><button data-a="star">'+(n.star?'★':'☆')+' Preferita</button></div>'+
+  '<h1>'+esc(n.title||'Senza titolo')+'</h1><div class="mut">'+esc(n.type)+' · '+fdate(n.date)+(n.speaker?' · '+esc(n.speaker):'')+(tags(n).length?'<br>'+tags(n).map(t=>'#'+esc(t)).join(' '):'')+'</div>'+
+  '<div class="body">'+html(n.body)+'</div>'+(rel.length?'<h2>Note collegate</h2>'+rel.map(row).join(''):'')+
+  '<div class="row"><button data-a="share">Condividi testo</button><button data-a="del" class="d">Elimina</button></div>';
+},
+edit(){
+  const n=get(cur);if(!n){view='list';return S.list()}
+  const ty=[...new Set([...db.types,n.type])];
+  const sp=[...new Set(db.notes.map(x=>x.speaker).filter(Boolean))];
+  const f=(id,l,t,x)=>'<div class="g"><label for="'+id+'">'+l+'</label><input id="'+id+'" data-f="'+id+'" type="'+t+'" value="'+esc(n[id])+'" '+(x||'')+'></div>';
+  $('#app').innerHTML='<div class="row"><button data-a="done" class="p">Fine</button><span class="mut" id="st" style="align-self:center">Salvataggio automatico</span></div>'+
+  '<label for="type">Evento</label><select id="type" data-f="type">'+ty.map(t=>'<option'+(t===n.type?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select>'+
+  f('title','Titolo o tema','text')+'<div class="row">'+f('date','Data','date')+f('speaker','Oratore','text','list="sp"')+'</div><datalist id="sp">'+sp.map(s=>'<option value="'+esc(s)+'">').join('')+'</datalist>'+
+  f('tags','Tag separati da virgola','text','placeholder="fede, preghiera"')+
+  '<div class="row">'+[['h','Titolo'],['l','Elenco'],['b','Grassetto'],['m','Evidenzia'],['u','Link']].map(x=>'<button data-a="fmt" data-v="'+x[0]+'">'+x[1]+'</button>').join('')+'</div>'+
+  '<textarea id="body" data-f="body" aria-label="Appunti" placeholder="Scrivi qui. Esempi: Giov 3:16; w23.05 p. 8">'+esc(n.body)+'</textarea><div id="found" class="mut"></div>'+
+  '<label class="ck"><input type="checkbox" data-f="todo" '+(n.todo?'checked':'')+'> Da approfondire</label>';
+  found(n);
+},
+index(){
+  const add=(m,k,n,o)=>{if(!m.has(k))m.set(k,{o,s:new Set()});m.get(k).s.add(n)};
+  const m=new Map(),name={b:'Scritture',p:'Riferimenti',t:'Tag',s:'Oratori',e:'Eventi'};
+  db.notes.forEach(n=>{
+    if(ix==='b'||ix==='p')refs(n).filter(x=>x.k===ix).forEach(x=>add(m,x.lab,n,x));
+    if(ix==='t')tags(n).forEach(t=>add(m,t.toLowerCase(),n));
+    if(ix==='s'&&n.speaker)add(m,n.speaker,n);
+    if(ix==='e')add(m,n.type,n);
+  });
+  const item=([k,v])=>'<details><summary>'+esc(k)+' <span class="mut">('+v.s.size+')</span></summary>'+(v.o?'<p>'+link({u:v.o.u,t:'Apri il riferimento'})+'</p>':'')+sorted([...v.s]).map(row).join('')+'</details>';
+  let a=[...m],h='';
+  if(ix==='b'){
+    a.sort((x,y)=>x[1].o.b-y[1].o.b||x[1].o.s-y[1].o.s||x[1].o.e-y[1].o.e);
+    let l=-1;a.forEach(x=>{if(x[1].o.b!==l){l=x[1].o.b;h+='<h2>'+BOOKS[l][0]+'</h2>'}h+=item(x)});
+  }else h=a.sort((x,y)=>x[0].localeCompare(y[0],'it')).map(item).join('');
+  $('#app').innerHTML='<h1>Indice</h1><div class="chips">'+Object.keys(name).map(k=>'<button data-a="ix" data-v="'+k+'" class="'+(ix===k?'on':'')+'">'+name[k]+'</button>').join('')+'</div>'+(h||'<p class="mut">Questa sezione si riempie da sola mentre scrivi le note.</p>');
+},
+set(){
+  $('#app').innerHTML='<h1>Altro</h1><h2>Backup</h2><p class="mut">Ultimo backup: '+(db.last?new Date(db.last).toLocaleDateString('it-IT'):'mai')+'. Salvalo in File o iCloud Drive.</p>'+
+  '<div class="row"><button data-a="backup" class="p">Crea backup</button><button data-a="pick">Ripristina backup</button></div><input id="file" type="file" accept=".json,application/json" hidden>'+
+  '<h2>Categorie di eventi</h2><label for="types">Una per riga</label><textarea id="types" style="min-height:240px">'+esc(db.types.join('\n'))+'</textarea><div class="row"><button data-a="types">Salva categorie</button></div>'+
+  '<h2>Link</h2><label class="ck"><input type="checkbox" id="web" '+(db.web?'checked':'')+'> Usa jw.org invece di JW Library</label>'+
+  '<h2>Come scrivere</h2><div class="body">'+html('- Scritture: Matt 24:14; Sal 83:18; 1 Cor 13:4-7\n- Pubblicazioni: w23.05 p. 8 par. 3\n- Altra ricerca: scrivi il testo tra doppie parentesi quadre\n- Passo preciso: copia il link da JW Library e usa il pulsante Link')+'</div>'+
+  '<p class="mut">App personale, non ufficiale.</p>';
+}};
+function render(top){S[view]();document.querySelectorAll('nav [data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===view));if(top!==false)scrollTo(0,0)}
+function found(n){const r=refs(n);$('#found').innerHTML=r.length?'<p>Link riconosciuti: '+r.map(link).join(' · ')+'</p>':''}
+function touch(){
+  const n=get(cur);if(!n)return;n.mod=Date.now();$('#st').textContent='…';
+  clearTimeout(timer);timer=setTimeout(()=>{const ok=save();if(view==='edit'){$('#st').textContent=ok?'Salvato':'Non salvato';found(n)}},400);
+}
+function closeEdit(){
+  if(view!=='edit')return;
+  clearTimeout(timer);const n=get(cur);
+  if(n&&!n.title.trim()&&!n.speaker.trim()&&!n.tags.trim()&&(!n.body.trim()||n.body===TPL[n.type])){db.notes=db.notes.filter(x=>x!==n);cur=null}
+  save();
+}
+async function send(data,name){
+  const f=new File([data],name,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+const A={
+tab(v){closeEdit();view=v;render()},
+new(){
+  closeEdit();const t=db.types.includes(db.lastType)?db.lastType:db.types[0];
+  const n={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),type:t,title:'',date:today(),speaker:'',tags:'',body:TPL[t]||'',star:false,todo:false,mod:Date.now()};
+  db.notes.push(n);cur=n.id;view='edit';render();
+},
+open(v,id){cur=id;view='read';render()},
+edit(){view='edit';render()},
+done(){closeEdit();view=cur?'read':'list';render()},
+star(){const n=get(cur);n.star=!n.star;n.mod=Date.now();save();render(false)},
+del(){if(confirm('Eliminare questa nota? Non si può annullare.')){db.notes=db.notes.filter(n=>n.id!==cur);save();view='list';render()}},
+ff(v){ff=ff===v?'':v;render(false)},
+ft(v){ft=ft===v?'':v;render(false)},
+ix(v){ix=v;render()},
+async share(){
+  const n=get(cur),t=[n.title,n.type+' · '+fdate(n.date),n.speaker,'',n.body].join('\n');
+  try{if(navigator.share)await navigator.share({text:t});else{await navigator.clipboard.writeText(t);alert('Testo copiato')}}
+  catch(e){if(e.name!=='AbortError')alert('Condivisione non riuscita')}
+},
+fmt(v){
+  const t=$('#body'),a=t.selectionStart,b=t.selectionEnd,s=t.value.slice(a,b);let r;
+  if(v==='u'){
+    const u=prompt('Incolla il link:');if(!u)return;
+    if(!/^(https?:\/\/|jwlibrary:)\S+$/.test(u.trim())){alert('Il link deve iniziare con https://');return}
+    const l=prompt('Nome da mostrare:',s||'Riferimento');if(!l)return;
+    r='['+l.replace(/[\[\]\n]/g,'')+']('+u.trim().replace(/\(/g,'%28').replace(/\)/g,'%29')+')';
+  }else if(v==='b')r='**'+(s||'testo')+'**';
+  else if(v==='m')r='=='+(s||'testo')+'==';
+  else r=(a&&t.value[a-1]!=='\n'?'\n':'')+(v==='h'?'# ':'- ')+s;
+  t.setRangeText(r,a,b,'end');t.focus();get(cur).body=t.value;touch();
+},
+async backup(){
+  try{await send(JSON.stringify({app:KEY,notes:db.notes,types:db.types}),'studio-backup-'+today()+'.json');db.last=Date.now();save();render(false)}
+  catch(e){if(e.name!=='AbortError')alert('Backup non riuscito')}
+},
+pick(){$('#file').click()},
+types(){const t=[...new Set($('#types').value.split('\n').map(x=>x.trim()).filter(Boolean))];if(!t.length)return alert('Serve almeno una categoria');db.types=t;if(save())alert('Categorie salvate')}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.v,b.dataset.id)});
+document.addEventListener('pointerdown',e=>{if(e.target.closest('[data-a=fmt]'))e.preventDefault()});
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t.id==='q'){q=t.value;showResults();return}
+  if(t.id==='web'){db.web=t.checked;save();return}
+  const f=t.dataset.f;if(!f||view!=='edit')return;
+  const n=get(cur);
+  if(f==='type'){
+    if(!n.body.trim()||n.body===TPL[n.type]){n.body=TPL[t.value]||'';$('#body').value=n.body}
+    db.lastType=t.value;
+  }
+  n[f]=t.type==='checkbox'?t.checked:t.value;
+  touch();
+});
+document.addEventListener('change',async e=>{
+  if(e.target.id!=='file'||!e.target.files[0])return;
+  try{
+    const d=JSON.parse(await e.target.files[0].text());
+    if(d.app!==KEY||!Array.isArray(d.notes))throw 0;
+    let c=0;
+    for(const x of d.notes){
+      if(!x||!/^[\w-]+$/.test(x.id))continue;
+      const n={id:x.id,star:!!x.star,todo:!!x.todo,mod:+x.mod||0};
+      for(const k of ['type','title','date','speaker','tags','body'])n[k]=String(x[k]||'');
+      const o=get(n.id);
+      if(!o){db.notes.push(n);c++}else if(n.mod>o.mod){Object.assign(o,n);c++}
+    }
+    if(Array.isArray(d.types))db.types=[...new Set([...db.types,...d.types.map(String)])];
+    if(save())alert('Note aggiunte o aggiornate: '+c);
+    render();
+  }catch(x){alert('Questo file non è un backup valido')}
+});
+addEventListener('pagehide',()=>save());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+render();
+</script>
+</body>
+</html>
